@@ -1,0 +1,83 @@
+x-app-env: &app-env
+  DATABASE_URL: ${DATABASE_URL:-postgresql://uptime:uptime-local-only@db:5432/uptime}
+  APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+  ACCOUNT_CODE_SECRET: ${ACCOUNT_CODE_SECRET:-uptime-desk-local-compose-otp-only-v1}
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_FROM: ${SMTP_FROM:-Uptime Desk <monitor@uptime.test>}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-false}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-100}
+  DAILY_REPORT_TIME_ZONE: ${DAILY_REPORT_TIME_ZONE:-Asia/Kolkata}
+  DAILY_REPORT_HOUR: ${DAILY_REPORT_HOUR:-9}
+  TRUST_PROXY: ${TRUST_PROXY:-false}
+  OPS_TOKEN: ${OPS_TOKEN:-}
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: uptime
+      POSTGRES_USER: uptime
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uptime-local-only}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U uptime -d uptime]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    image: uptime-desk-worker:local
+    build:
+      context: .
+      target: worker
+    environment: *app-env
+    command: [node, --import, tsx, scripts/migrate.ts]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    image: uptime-desk-worker:local
+    build:
+      context: .
+      target: worker
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      target: web
+    environment: *app-env
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 6s
+      retries: 5
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

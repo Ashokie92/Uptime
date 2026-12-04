@@ -1,0 +1,55 @@
+name: Continuous integration
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+
+  container-smoke-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: uptime-desk-ci
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Build and start the containers
+        run: docker compose up --build --detach
+      - name: Verify database, worker, and web routes
+        run: |
+          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused --max-time 5 http://127.0.0.1:3000/api/health
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3000/api/ready
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3000/sign-in --output "$RUNNER_TEMP/sign-in.html"
+          grep -q 'Send sign-in code' "$RUNNER_TEMP/sign-in.html"
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=70
+      - name: Stop the test containers
+        if: always()
+        run: docker compose down --volumes

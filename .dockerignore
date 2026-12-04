@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+.agents
+.aws
+.codex
+.npm-cache
+.uptime-local
+.env*
+!.env.example
+coverage
+*.tsbuildinfo
+*.log
+*.dump
