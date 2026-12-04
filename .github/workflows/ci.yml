@@ -43,10 +43,23 @@ jobs:
         run: docker compose up --build --detach
       - name: Verify database, worker, and web routes
         run: |
-          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused --max-time 5 http://127.0.0.1:3000/api/health
-          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3000/api/ready
-          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3000/sign-in --output "$RUNNER_TEMP/sign-in.html"
-          grep -q 'Send sign-in code' "$RUNNER_TEMP/sign-in.html"
+          probe() {
+            local path="$1" output="$2" status
+            if status=$(curl --noproxy '*' --fail-with-body --silent --show-error \
+              --retry 30 --retry-delay 2 --retry-all-errors --max-time 5 \
+              --output "$output" --write-out '%{http_code}' "http://127.0.0.1:3000$path"); then
+              return 0
+            fi
+            echo "::error title=Container smoke test::GET $path failed (HTTP ${status:-000})."
+            return 1
+          }
+          probe /api/ready "$RUNNER_TEMP/ready.json"
+          probe /api/health "$RUNNER_TEMP/health.json"
+          probe /sign-in "$RUNNER_TEMP/sign-in.html"
+          if ! grep -q 'Send sign-in code' "$RUNNER_TEMP/sign-in.html"; then
+            echo '::error title=Container smoke test::The sign-in page did not render the email-code form.'
+            exit 1
+          fi
       - name: Show container logs on failure
         if: failure()
         run: docker compose logs --no-color --tail=70
